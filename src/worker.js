@@ -10,6 +10,25 @@ export { withSecurityHeaders } from './http.js';
 
 export function createSiteWorker(config, { adapters = [], assetManifest = null, release = null } = {}) {
   const site = validateSite(config);
+  const markdown = new Map();
+  for (const page of [homePage(site), ...site.pages.filter(page => page.status !== 'draft')]) {
+    for (const { code: locale } of availableLocales(site, page)) {
+      markdown.set(`${locale}:${page.path}`, markdownTwin(site, page.path, locale).markdown);
+    }
+  }
+  const mapText = llmsText(site);
+  const tags = new Map();
+  async function textResponse(request, body, link) {
+    if (!tags.has(body)) tags.set(body, crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)).then(
+      digest => '"' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') + '"'));
+    const etag = await tags.get(body);
+    const headers = { 'Content-Type': TEXT_MIME, 'Cache-Control': 'public, max-age=3600', Link: link, ETag: etag };
+    const match = request.headers.get('If-None-Match');
+    if (match && match.split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(request.method === 'HEAD' ? null : body, { headers });
+  }
   adapters = [...integrationAdapters(site), ...adapters];
   const reservedApi = ['/api/contact', '/api/v1/site', '/api/v1/publications', '/api/v1/products'];
   const overlaps = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
@@ -59,8 +78,7 @@ export function createSiteWorker(config, { adapters = [], assetManifest = null, 
       if (route === '/manifest.json') return finish(json(view(site, 'site-manifest', { origin: site.origin, entry: mounted(site), publications: publications(site).map(projection), assets: assetManifest })));
       if (route === '/robots.txt') return finish(new Response(`User-agent: *\nAllow: ${mounted(site)}\nSitemap: ${site.origin + mounted(site, '/sitemap.xml')}\n`, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
       if (route === '/llms.txt') {
-        const headers = { 'Content-Type': TEXT_MIME, 'Cache-Control': 'public, max-age=3600', 'Link': `<${site.origin}${llmsPath}>; rel="describedby"` };
-        return finish(new Response(llmsText(site), { headers }));
+        return finish(await textResponse(request, mapText, `<${site.origin}${llmsPath}>; rel="describedby"`));
       }
       // The Markdown twin, at the same path as the page it mirrors. Both v2
       // spellings are served: `/page.md` and `/page/index.html.md`.
@@ -73,9 +91,10 @@ export function createSiteWorker(config, { adapters = [], assetManifest = null, 
           locale = first;
           localised = pageRoute.slice(first.length + 1) || '/';
         }
-        const twin = markdownTwin(site, localised, locale);
-        if (!twin) return html(missing, 404, pageRoute);
-        return finish(new Response(request.method === 'HEAD' ? null : twin.markdown, { headers: { 'Content-Type': TEXT_MIME, 'Cache-Control': 'public, max-age=3600', 'Link': `<${site.origin}${pagePath(site, twin.page, locale)}>; rel="alternate"; type="text/html"` } }));
+        if (!localised.endsWith('/')) localised += '/';
+        const content = markdown.get(`${locale}:${localised}`);
+        if (content === undefined) return html(missing, 404, pageRoute);
+        return finish(await textResponse(request, content, `<${site.origin}${mounted(site, (locale === site.defaultLocale ? '' : '/' + locale) + localised)}>; rel="alternate"; type="text/html"`));
       }
       if (route === '/sitemap.xml') {
         const pages = [home, ...site.pages.filter(p => ['published', 'revised'].includes(p.status))];

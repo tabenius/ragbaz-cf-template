@@ -137,6 +137,10 @@ test('the vendored content layer matches its source', async () => {
   // A shared layer that reaches some products and misses others is the exact
   // drift this repository's decision index exists to prevent.
   const provenance = JSON.parse(await readFile(fileURLToPath(new URL('../design/content-vendor.json', import.meta.url)), 'utf8'));
+  assert.match(provenance.sourceCommit, /^[a-f0-9]{40}$/);
+  assert.equal(provenance.license, 'GPL-3.0-or-later');
+  const license = await readFile(fileURLToPath(new URL(`../${provenance.licenseFile}`, import.meta.url)));
+  assert.equal(createHash('sha256').update(license).digest('hex'), provenance.licenseSha256);
   for (const entry of provenance.files) {
     const bytes = await readFile(fileURLToPath(new URL(`../${entry.file}`, import.meta.url)));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, `${entry.file} drifted`);
@@ -193,4 +197,27 @@ test('valid multiline descriptions have a single-line llms summary without break
   const response = await get('/llms.txt', worker);
   assert.equal(response.status, 200);
   assert.match(await response.text(), /> First description line\. Second description line\./);
+});
+
+test('immutable text projections support strong ETags and weak conditional GET and HEAD', async () => {
+  const config = structuredClone(site);
+  const worker = createSiteWorker(config);
+  const route = config.pages[0].path + 'index.html.md';
+  const first = await get(route, worker);
+  const etag = first.headers.get('etag');
+  assert.match(etag, /^"[0-9a-f]{64}"$/);
+  for (const path of [route, '/llms.txt']) {
+    const original = await get(path, worker);
+    for (const method of ['GET', 'HEAD']) {
+      const response = await worker.fetch(new Request(site.origin + path, { method, headers: { 'If-None-Match': '"other", W/' + original.headers.get('etag') } }));
+      assert.equal(response.status, 304);
+      assert.equal(await response.text(), '');
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    }
+  }
+  const before = await first.text();
+  config.pages[0].sections[0].paragraphs[0] = 'Mutated after worker construction';
+  assert.equal(await (await get(route, worker)).text(), before);
+  const changed = await get(route, createSiteWorker(config));
+  assert.notEqual(changed.headers.get('etag'), etag);
 });

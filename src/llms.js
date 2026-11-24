@@ -68,7 +68,7 @@ export function llmsManifest(site) {
 
   return {
     name: site.name,
-    summary: site.description || site.tagline || '',
+    summary: (site.description || site.tagline || '').replace(/\s*[\r\n]+\s*/g, ' ').trim(),
     details: [
       'Every link points to the Markdown version of the page at the same path with `.md` appended, so an agent can read it without parsing navigation or scripts.',
       'Content is structured JSON rendered server-side rather than MDX, so there is no component boundary and nothing to build before reading.',

@@ -184,3 +184,13 @@ test('publications still require explicit dates', () => {
   delete config.pages[0].published;
   assert.throws(() => createSiteWorker(config));
 });
+
+test('valid multiline descriptions have a single-line llms summary without breaking HTML', async () => {
+  const config = structuredClone(site);
+  config.description = 'First description line.\r\n  Second description line.';
+  const worker = createSiteWorker(config);
+  assert.equal((await get('/', worker)).status, 200);
+  const response = await get('/llms.txt', worker);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /> First description line\. Second description line\./);
+});

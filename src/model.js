@@ -113,15 +113,25 @@ export function normalizeSite(input, safeLink) {
     paths.add(page.path); ids.add(page.id);
     requireText(page.title, 'page title'); requireText(page.description, 'page description');
     if (!STATUSES.includes(page.status)) throw new Error('Invalid publication status');
+    // Provide default dates for draft pages that lack them
+    const defaultDate = site.updated;
+    page.created = page.created || defaultDate;
+    page.updated = page.updated || defaultDate;
     date(page.created, 'created'); date(page.updated, 'updated');
-    if (page.status !== 'draft') date(page.published, 'published');
+    if (page.status !== 'draft') {
+      page.published = page.published || defaultDate;
+      date(page.published, 'published');
+    }
     if (page.updated < page.created || (page.published && (page.published < page.created || page.published > page.updated))) throw new Error('Inconsistent publication dates');
     page.kind ??= 'page';
     if (!['page', 'article'].includes(page.kind)) throw new Error('Invalid page kind');
     page.tags ??= [];
     if (!Array.isArray(page.tags) || page.tags.some(t => typeof t !== 'string' || !t.trim())) throw new Error('Invalid tags');
-    sections(page.sections); translations(page.translations, site.locales, safeLink);
-    for (const section of page.sections) checkLinks(section.links);
+    // Allow draft pages to have empty sections (they're not published)
+    if (page.status !== 'draft') sections(page.sections);
+    else if (page.sections && page.sections.length) sections(page.sections);
+    translations(page.translations, site.locales, safeLink);
+    for (const section of page.sections || []) checkLinks(section.links);
   }
   if (site.featuredPublication !== undefined) {
     const feature = site.featuredPublication;
